@@ -2,7 +2,7 @@
 """Synchronize Jihyong Oh's Google Scholar profile metrics via SerpApi.
 
 Requires the SERPAPI_API_KEY environment variable, stored only in GitHub Actions
-Secrets. Outputs data/scholar-stats.js for a Google Sites HTML embed.
+Secrets. Outputs data/scholar-stats.js for the official CMLab website.
 
 The script does not call the undocumented Google Scholar endpoints itself.
 On an API error, it leaves the previous published data untouched.

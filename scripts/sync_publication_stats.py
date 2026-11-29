@@ -1,131 +1,123 @@
 #!/usr/bin/env python3
-"""Extract CMLab publication counts from the *rendered* Google Sites page.
-
-Run from repository root. Outputs data/publication-stats.js, consumed by
-Google Sites' existing CMLab Hero embed. Never publishes guessed numbers.
-"""
+"""Generate public statistics from the deployed CMLab publication catalog."""
 
 from __future__ import annotations
 
-import html
 import json
 import re
 import sys
-import unicodedata
 from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.request import Request, urlopen
 
-URL = "https://cmlab.cau.ac.kr/publications"
-REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT = REPOSITORY_ROOT / "data" / "publication-stats.js"
-
-def normalize(text: str) -> str:
-    text = html.unescape(text)
-    text = unicodedata.normalize("NFKC", text)
-    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
-    text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def extract_counts(page_text: str) -> dict[str, int]:
-    text = normalize(page_text)
-    summary = re.search(r"\bSummary\s*:\s*(.{0,1100})", text, re.IGNORECASE)
-    if not summary:
-        raise ValueError("Could not locate 'Summary:' in the rendered Publications page.")
-    passage = summary.group(1)
-
-    patterns = {
-        "total": r"\b(\d+)\s+peer\s*-\s*reviewed\s+international\s+publications\b",
-        "conference": r"\b(\d+)\s+top\s*-\s*tier\s+AI\s*/\s*CV\s+conference\s+papers\b",
-        "journal": r"\b(\d+)\s+international\s+journal\s+papers\b",
-        "preprint": r"\b(\d+)\s+additional\s+manuscripts\s+are\s+currently\s+under\s+review\b",
-    }
-    values: dict[str, int] = {}
-    for key, pattern in patterns.items():
-        m = re.search(pattern, passage, flags=re.IGNORECASE)
-        if m is None:
-            raise ValueError(f"Summary found, but '{key}' count was not identified. Summary excerpt: {passage[:360]!r}")
-        values[key] = int(m.group(1))
-
-    if values["total"] != values["conference"] + values["journal"]:
-        raise ValueError(f"Inconsistent Summary counts: {values}")
-    if not all(0 <= number <= 10000 for number in values.values()):
-        raise ValueError(f"Publication numbers out of expected range: {values}")
-    return values
+SOURCE = "https://cmlab-korea.github.io/data/publications.json"
+OUTPUT = Path(__file__).resolve().parent.parent / "data" / "publication-stats.js"
+SCHEMA_VERSION = 2
+COUNTING_POLICY = "cmlab-website-type-v1"
+MAX_CATALOG_BYTES = 8_000_000
+MAX_SAFE_INTEGER = 2**53 - 1
+TYPE_FIELDS = {
+    "Conference": "conference",
+    "Journal": "journal",
+    "Preprint": "under_review_or_preprints",
+}
 
 
-def read_rendered_page() -> str:
-    # Google Sites may render its content through JavaScript: HTTP-only parsers
-    # are not guaranteed to see the same text as a browser.
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, args=["--no-sandbox"])
-        try:
-            page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US")
-            response = page.goto(URL, wait_until="domcontentloaded", timeout=60000)
-            status = response.status if response else "unknown"
-            print(f"Loaded Publications: HTTP {status}; title={page.title()!r}", flush=True)
-            if response and response.status >= 400:
-                raise RuntimeError(f"Publications page HTTP {response.status}")
-
-            # The publication Summary may be rendered asynchronously.
-            page.wait_for_function(
-                "() => /Summary\\s*:/i.test(document.body?.innerText || '')",
-                timeout=45000,
-            )
-            return page.locator("body").inner_text(timeout=15000)
-        finally:
-            browser.close()
+def fetch_catalog() -> object:
+    request = Request(SOURCE, headers={"Accept": "application/json"})
+    with urlopen(request, timeout=45) as response:
+        if response.status != 200 or response.geturl() != SOURCE:
+            raise ValueError("Expected HTTP 200 from the official publication catalog")
+        raw = response.read(MAX_CATALOG_BYTES + 1)
+    if len(raw) > MAX_CATALOG_BYTES:
+        raise ValueError("Publication catalog exceeds the size limit")
+    return json.loads(raw.decode("utf-8"))
 
 
-def old_counts(output: Path) -> dict[str, int] | None:
+def summarize(catalog: object) -> dict[str, int]:
+    """Match the site's exact type-based counts, independent of status."""
+    if not isinstance(catalog, list) or not catalog:
+        raise ValueError("Expected a nonempty publication array")
+
+    ids = set()
+    counts = dict.fromkeys(TYPE_FIELDS.values(), 0)
+    for index, paper in enumerate(catalog, start=1):
+        if not isinstance(paper, dict):
+            raise ValueError(f"Publication row {index} must be an object")
+        paper_id = paper.get("id")
+        if type(paper_id) is not int or not 1 <= paper_id <= MAX_SAFE_INTEGER:
+            raise ValueError(f"Publication row {index} has an invalid id")
+        if paper_id in ids:
+            raise ValueError(f"Publication row {index} has a duplicate id")
+        ids.add(paper_id)
+
+        year = paper.get("year")
+        status = paper.get("status")
+        paper_type = paper.get("type")
+        if type(year) is not int or not 1 <= year <= 9999:
+            raise ValueError(f"Publication row {index} has an invalid year")
+        if not isinstance(status, str) or not status.strip():
+            raise ValueError(f"Publication row {index} has an invalid status")
+        if not isinstance(paper_type, str) or paper_type not in TYPE_FIELDS:
+            raise ValueError(f"Publication row {index} has an unknown type")
+
+        counts[TYPE_FIELDS[paper_type]] += 1
+
+    return {"total": counts["conference"] + counts["journal"], **counts}
+
+
+def read_snapshot(output: Path) -> dict:
     if not output.exists():
-        return None
-    old = output.read_text(encoding="utf-8")
-    m = re.search(r"\bvar\s+stats\s*=\s*(\{[^\n]*\})\s*;", old)
-    if not m:
-        return None
+        return {}
+    match = re.search(r"\bvar stats = (\{[^\n]*\});", output.read_text(encoding="utf-8"))
+    if not match:
+        return {}
     try:
-        payload = json.loads(m.group(1))
+        return json.loads(match.group(1))
     except json.JSONDecodeError:
-        return None
-    return {key: payload.get(key) for key in ("total", "conference", "journal", "preprint")}
+        return {}
+
+
+def write_snapshot(output: Path, fields: dict) -> bool:
+    previous = read_snapshot(output)
+    if previous.get("updated_at") and {k: v for k, v in previous.items() if k != "updated_at"} == fields:
+        return False
+
+    payload = {**fields, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    js = (
+        "/* Generated from the deployed CMLab publication catalog. */\n"
+        "(function(){\n"
+        "  var stats = " + json.dumps(payload, ensure_ascii=True) + ";\n"
+        "  window.CMLAB_PUBLICATION_STATS = stats;\n"
+        '  if (typeof window.cmlabStatsApply === "function") window.cmlabStatsApply(stats);\n'
+        "}());\n"
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete_on_close=False) as temp:
+        temp.write(js)
+        temp.close()
+        Path(temp.name).replace(output)
+    return True
 
 
 def main() -> int:
-    print(f"Reading rendered text from {URL}", flush=True)
     try:
-        text = read_rendered_page()
-        print(f"Extracted {len(text)} characters of rendered page text.", flush=True)
-        counts = extract_counts(text)
-    except Exception as exc:
-        # Log a concise error without rewriting a previously valid stats file.
-        print(f"ERROR: Could not parse Publications Summary. {exc}", file=sys.stderr)
+        counts = summarize(fetch_catalog())
+        changed = write_snapshot(OUTPUT, {
+            "schema_version": SCHEMA_VERSION,
+            "counting_policy": COUNTING_POLICY,
+            **counts,
+            "source": SOURCE,
+        })
+    except (HTTPException, OSError, ValueError) as exc:
+        print(f"ERROR: Publication statistics were not updated ({exc}).", file=sys.stderr)
         return 1
-
-    print(f"Validated publication counts: {counts}", flush=True)
-    if old_counts(OUTPUT) == counts:
-        print("Statistics unchanged; keeping existing file and timestamp.", flush=True)
-        return 0
-
-    stats = {
-        **counts,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "source": URL,
-    }
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(
-        "/* Generated from the rendered CMLab Publications Summary. */\n"
-        "(function(){\n"
-        "  var stats = " + json.dumps(stats, ensure_ascii=True) + ";\n"
-        "  window.CMLAB_PUBLICATION_STATS = stats;\n"
-        '  if (typeof window.cmlabStatsApply === "function") window.cmlabStatsApply(stats);\n'
-        "}());\n",
-        encoding="utf-8",
-    )
-    print(f"Updated {OUTPUT.as_posix()}", flush=True)
+    print(f"Validated publication counts: {counts}")
+    print("Updated publication snapshot." if changed else "Publication snapshot unchanged.")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())
