@@ -11,7 +11,7 @@ permissions:
   pages: write
 
 concurrency:
-  group: cmlab-scholar-statistics
+  group: cmlab-statistics-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Check out CMLab asset repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v5

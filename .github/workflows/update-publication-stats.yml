@@ -11,7 +11,7 @@ permissions:
   pages: write
 
 concurrency:
-  group: cmlab-publication-statistics
+  group: cmlab-statistics-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -20,32 +20,18 @@ jobs:
     steps:
       - name: Check out asset repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install browser for Google Sites rendering
+      - name: Generate statistics from the deployed publication catalog
         run: |
-          python -m pip install 'playwright>=1.55,<2'
-          python -m playwright install --with-deps chromium
-
-      - name: Parse rendered Publications Summary and generate JS
-        shell: bash
-        run: |
-          set -euo pipefail
-          python "$GITHUB_WORKSPACE/scripts/sync_publication_stats.py"
-          echo "Working directory: $(pwd)"
-          echo "Repository root: $GITHUB_WORKSPACE"
-          echo "Generated file check:"
-          ls -lh "$GITHUB_WORKSPACE/data/" || true
-          if [ ! -s "$GITHUB_WORKSPACE/data/publication-stats.js" ]; then
-            echo "::error::Expected statistics file was not created under the repository root."
-            find "$GITHUB_WORKSPACE" -name 'publication-stats.js' -print
-            exit 1
-          fi
-          echo 'Publication statistics JS exists and is nonempty.'
+          python scripts/sync_publication_stats.py
+          test -s data/publication-stats.js
 
       - name: Commit updated statistics when changed
         id: update
