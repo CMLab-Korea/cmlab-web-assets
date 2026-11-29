@@ -57,7 +57,7 @@ class PublicationStatsTest(unittest.TestCase):
                     self.assertEqual(snapshot["source"], stats.SOURCE)
                     self.assertEqual(snapshot["under_review_or_preprints"], 3)
                     self.assertNotIn("preprint", snapshot)
-                    with patch.object(stats, "NamedTemporaryFile") as temporary:
+                    with patch.object(stats, "TemporaryDirectory") as temporary:
                         self.assertEqual(stats.main(), 0)
                         temporary.assert_not_called()
                     self.assertEqual(output.read_bytes(), first)

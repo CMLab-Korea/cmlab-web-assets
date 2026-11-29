@@ -9,7 +9,7 @@ import sys
 from datetime import datetime, timezone
 from http.client import HTTPException
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
 SOURCE = "https://cmlab-korea.github.io/data/publications.json"
@@ -95,10 +95,10 @@ def write_snapshot(output: Path, fields: dict) -> bool:
         "}());\n"
     )
     output.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete_on_close=False) as temp:
-        temp.write(js)
-        temp.close()
-        Path(temp.name).replace(output)
+    with TemporaryDirectory(dir=output.parent) as temp_dir:
+        temp = Path(temp_dir) / output.name
+        temp.write_text(js, encoding="utf-8")
+        temp.replace(output)
     return True
 
 
