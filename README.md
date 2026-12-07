@@ -24,7 +24,7 @@ The historical v1 snapshot came from the retired Google Sites Publications page 
 
 ## Scholar metrics
 
-The official website loads `data/scholar-stats.js`. It assigns `window.CMLAB_SCHOLAR_STATS` and calls `cmlabScholarStatsApply(stats)` if present. It provides the designated PI's `citations`, `h_index`, `updated_at`, `source`, and `scholar_author_id`. The Monday job and manual trigger use the existing GitHub Actions secret `SERPAPI_API_KEY`. Keep the key and credential-bearing URLs out of logs. The metrics describe that PI's profile.
+The official website loads `data/scholar-stats.js`. It assigns `window.CMLAB_SCHOLAR_STATS` and calls `cmlabScholarStatsApply(stats)` if present. It provides the designated PI's `citations`, `h_index`, `updated_at`, `source`, and `scholar_author_id`. The daily 10:41 KST job (01:41 UTC) and manual trigger use the existing GitHub Actions secret `SERPAPI_API_KEY`. Keep the key and credential-bearing URLs out of logs. The metrics describe that PI's profile. The published `updated_at` records the last change to the metrics. To find the last successful lookup, open the latest successful Scholar Actions run and check **Fetch and validate PI Google Scholar metrics**. GitHub may start scheduled runs after the configured time. Unchanged metrics keep their timestamp, and fetch or validation failures retain the prior published snapshot.
 
 ## Asset manifest
 

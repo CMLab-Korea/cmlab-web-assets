@@ -3,8 +3,8 @@ name: Sync CMLab Google Scholar metrics
 on:
   workflow_dispatch:
   schedule:
-    # Every Monday at 10:41 Korea Standard Time (01:41 UTC).
-    - cron: '41 1 * * 1'
+    # Every day at 10:41 Korea Standard Time (01:41 UTC).
+    - cron: '41 1 * * *'
 
 permissions:
   contents: write
